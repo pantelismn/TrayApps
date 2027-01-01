@@ -15,7 +15,6 @@ config_h.set_quoted('LOCALEDIR', get_option('prefix') / get_option('localedir'))
 configure_file(output: 'config.h', configuration: config_h)
 add_project_arguments(['-I' + meson.project_build_root()], language: 'c')
 
-
 project_c_args = []
 test_c_args = [
   '-Wcast-align',
@@ -72,15 +71,22 @@ test_c_args = [
   '-fno-strict-aliasing',
   ['-Werror=format-security', '-Werror=format=2'],
 ]
+
 if get_option('buildtype') != 'plain'
   test_c_args += '-fstack-protector-strong'
 endif
-foreach arg: test_c_args
+
+foreach arg : test_c_args
   if cc.has_multi_arguments(arg)
     project_c_args += arg
   endif
 endforeach
+
 add_project_arguments(project_c_args, language: 'c')
+
+subdir('data')
+subdir('src')
+subdir('po')
 
 gnome.post_install(
   glib_compile_schemas: false,

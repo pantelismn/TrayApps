@@ -234,6 +234,7 @@ build_dbus_menu_items (GMenu *menu,
     GVariant *id_value;
     GVariant *properties;
     GVariant *children;
+    GMenuItem *menu_item;
 
     gint item_id;
     const gchar *label = NULL;
@@ -281,7 +282,7 @@ build_dbus_menu_items (GMenu *menu,
     if (label == NULL)
         label = "";
 
-    GMenuItem *menu_item = g_menu_item_new (label, NULL);
+    menu_item = g_menu_item_new (label, NULL);
 
     /* Build submenus recursively. */
     if (g_strcmp0 (children_display, "submenu") == 0)

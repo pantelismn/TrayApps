@@ -34,7 +34,8 @@
             "sources" : [
                 {
                     "type" : "git",
-                    "url": "file:///home/pantelis/Projects/TrayApps"
+                    "url": "file:///home/pantelis/Projects/TrayApps",
+                    "branch": "main"
                 }
             ],
             "config-opts" : [
