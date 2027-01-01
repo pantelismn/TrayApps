@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<interface>
+  <requires lib="gtk" version="4.0"/>
+  <requires lib="Adw" version="1.0"/>
+
+  <template class="TrayappsPreferencesWindow" parent="AdwPreferencesDialog">
+    <property name="title" translatable="yes">Preferences</property>
+
+    <child>
+      <object class="AdwPreferencesPage">
+        <child>
+          <object class="AdwPreferencesGroup">
+            <child>
+              <object class="AdwSwitchRow" id="keep_background_row">
+                <property name="title" translatable="yes">Keep application in the background</property>
+              </object>
+            </child>
+
+            <child>
+              <object class="AdwSwitchRow" id="start_at_login_row">
+                <property name="title" translatable="yes">Start application at login</property>
+              </object>
+            </child>
+          </object>
+        </child>
+      </object>
+    </child>
+  </template>
+</interface>

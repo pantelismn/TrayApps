@@ -2,6 +2,8 @@ trayapps_sources = [
   'main.c',
   'trayapps-application.c',
   'trayapps-window.c',
+  'trayapps-preferences-window.c',
+  'trayapps-autostart.c',
   'status-notifier-watcher.c',
 ]
 

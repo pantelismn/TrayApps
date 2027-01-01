@@ -1,5 +1,23 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist gettext-domain="trayapps">
-	<schema id="io.github.pantelismn.TrayApps" path="/io/github/pantelismn/TrayApps/">
-	</schema>
+  <schema id="io.github.pantelismn.TrayApps"
+          path="/io/github/pantelismn/TrayApps/">
+
+    <key name="keep-background" type="b">
+      <default>true</default>
+      <summary>Keep application in the background</summary>
+      <description>
+        Keep TrayApps running when its window is closed.
+      </description>
+    </key>
+
+    <key name="start-at-login" type="b">
+      <default>true</default>
+      <summary>Start application at login</summary>
+      <description>
+        Start TrayApps automatically when the user logs in.
+      </description>
+    </key>
+
+  </schema>
 </schemalist>

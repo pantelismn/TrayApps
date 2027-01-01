@@ -13,7 +13,8 @@
         "--own-name=org.kde.StatusNotifierWatcher",
         "--talk-name=org.freedesktop.DBus",
         "--socket=session-bus",
-        "--filesystem=home:ro"
+        "--filesystem=home:ro",
+        "--filesystem=xdg-config/autostart:create"
     ],
     "cleanup" : [
         "/include",
@@ -33,9 +34,13 @@
             "buildsystem" : "meson",
             "sources" : [
                 {
-                    "type" : "git",
-                    "url": "file:///home/pantelis/Projects/TrayApps",
-                    "branch": "main"
+                    "type": "dir",
+                    "path": ".",
+                    "skip": [
+                        ".git",
+                        "TrayApps.flatpak",
+                        "data/gschemas.compiled"
+                    ]
                 }
             ],
             "config-opts" : [

@@ -1,3 +1,5 @@
 /build/
-*.json~
+/build-asan/
 /.flatpak-builder/
+*.json~
+TrayApps.flatpak

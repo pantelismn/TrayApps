@@ -5,51 +5,48 @@ set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-STAGING="$HOME/Projects/.gnome-builder/projects/TrayApps/flatpak/staging/x86_64-main"
-REPO="/tmp/trayapps-export-repo"
+MANIFEST="$PROJECT_DIR/io.github.pantelismn.TrayApps.json"
+BUILD_DIR="$HOME/Projects/.trayapps-flatpak-build"
+REPO="$HOME/Projects/.trayapps-flatpak-repo"
 BUNDLE="$PROJECT_DIR/TrayApps.flatpak"
 
 APP_ID="io.github.pantelismn.TrayApps"
 BRANCH="master"
 
-echo "==> Checking staging directory..."
+RUNTIME_REPO="https://dl.flathub.org/repo/flathub.flatpakrepo"
 
-if [[ ! -d "$STAGING/files" ]]; then
-    echo "Error: GNOME Builder staging directory not found."
+echo "==> Checking dependencies..."
+
+command -v flatpak-builder >/dev/null
+command -v flatpak >/dev/null
+
+if [[ ! -f "$MANIFEST" ]]; then
+    echo "Error: Flatpak manifest not found."
     exit 1
 fi
 
-echo "==> Generating Flatpak exports and restoring permissions..."
+echo "==> Cleaning previous build..."
 
-rm -rf "$STAGING/export"
+rm -rf "$BUILD_DIR" "$REPO"
 
-flatpak build-finish \
-    --verbose \
-    --command=trayapps \
-    --share=network \
-    --share=ipc \
-    --socket=fallback-x11 \
-    --socket=wayland \
-    --socket=session-bus \
-    --device=dri \
-    --filesystem=home:ro \
-    --own-name=org.kde.StatusNotifierWatcher \
-    --talk-name=org.freedesktop.DBus \
-    "$STAGING"
+echo "==> Building TrayApps..."
 
-echo "==> Exporting build..."
+flatpak-builder \
+    --force-clean \
+    --repo="$REPO" \
+    --default-branch="$BRANCH" \
+    "$BUILD_DIR" \
+    "$MANIFEST"
 
-flatpak build-export "$REPO" "$STAGING" "$BRANCH"
-
-echo "==> Creating bundle..."
+echo "==> Creating Flatpak bundle..."
 
 flatpak build-bundle \
     "$REPO" \
     "$BUNDLE" \
     "$APP_ID" \
-    "$BRANCH"
+    "$BRANCH" \
+    --runtime-repo="$RUNTIME_REPO"
 
 echo
 echo "Successfully created:"
 echo "$BUNDLE"
-

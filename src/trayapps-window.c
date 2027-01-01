@@ -48,6 +48,18 @@ typedef struct
 } MenuActionData;
 
 
+typedef struct
+{
+    GDBusConnection *connection;
+    gchar *service;
+    gchar *menu_path;
+    guint signal_subscription_id;
+} MenuView;
+
+
+static void request_menu_layout (GtkWidget *button);
+
+
 static void
 menu_action_data_free (gpointer user_data,
                        GClosure *closure)
@@ -60,16 +72,16 @@ menu_action_data_free (gpointer user_data,
     g_free (data);
 }
 
-
 static void
 menu_item_activated (GSimpleAction *action,
                      GVariant *parameter,
                      gpointer user_data)
 {
     MenuActionData *data = user_data;
+    GVariant *reply;
     GError *error = NULL;
 
-    g_dbus_connection_call (
+    reply = g_dbus_connection_call_sync (
         data->connection,
         data->service,
         data->menu_path,
@@ -86,9 +98,10 @@ menu_item_activated (GSimpleAction *action,
         G_DBUS_CALL_FLAGS_NONE,
         3000,
         NULL,
-        NULL,
         &error
     );
+
+    g_clear_pointer (&reply, g_variant_unref);
 
     if (error != NULL)
     {
@@ -101,6 +114,27 @@ menu_item_activated (GSimpleAction *action,
 
         g_clear_error (&error);
     }
+}
+
+
+static void
+menu_view_free (gpointer user_data)
+{
+    MenuView *view = user_data;
+
+    if (view->signal_subscription_id != 0)
+    {
+        g_dbus_connection_signal_unsubscribe (
+            view->connection,
+            view->signal_subscription_id
+        );
+    }
+
+    g_clear_object (&view->connection);
+
+    g_free (view->service);
+    g_free (view->menu_path);
+    g_free (view);
 }
 
 
@@ -382,27 +416,325 @@ cleanup:
 }
 
 
+/* Replace the GTK menu and its actions using a new D-Bus layout. */
+static void
+apply_menu_layout (GtkWidget *button,
+                   GVariant *reply)
+{
+    MenuView *view;
+    GVariant *layout;
+    GVariant *root_children;
+    GMenu *menu;
+    GSimpleActionGroup *action_group;
+    gchar *action_prefix;
+
+    view = g_object_get_data (
+        G_OBJECT (button),
+        "trayapps-menu-view"
+    );
+
+    if (view == NULL)
+        return;
+
+    layout = g_variant_get_child_value (reply, 1);
+
+    menu = g_menu_new ();
+    action_group = g_simple_action_group_new ();
+
+    action_prefix = g_strdup_printf (
+        "item_%u_",
+        g_str_hash (view->service)
+    );
+
+    /* Skip the root node: display its children directly. */
+    root_children = g_variant_get_child_value (layout, 2);
+
+    for (gsize i = 0; i < g_variant_n_children (root_children); i++)
+    {
+        GVariant *child_wrapper;
+        GVariant *child_layout;
+
+        child_wrapper = g_variant_get_child_value (root_children, i);
+        child_layout = g_variant_get_variant (child_wrapper);
+
+        build_dbus_menu_items (
+            menu,
+            child_layout,
+            action_group,
+            view->connection,
+            view->service,
+            view->menu_path,
+            action_prefix
+        );
+
+        g_variant_unref (child_layout);
+        g_variant_unref (child_wrapper);
+    }
+
+    gtk_menu_button_set_menu_model (
+        GTK_MENU_BUTTON (button),
+        G_MENU_MODEL (menu)
+    );
+
+    gtk_widget_insert_action_group (
+        button,
+        "tray",
+        G_ACTION_GROUP (action_group)
+    );
+
+    g_free (action_prefix);
+
+    g_object_unref (action_group);
+    g_object_unref (menu);
+    g_variant_unref (root_children);
+    g_variant_unref (layout);
+}
+
+
+/* Called when an asynchronous GetLayout request completes. */
+static void
+on_menu_layout_ready (GObject *source_object,
+                      GAsyncResult *result,
+                      gpointer user_data)
+{
+    GtkWidget *button = GTK_WIDGET (user_data);
+    GError *error = NULL;
+    GVariant *reply;
+
+    reply = g_dbus_connection_call_finish (
+        G_DBUS_CONNECTION (source_object),
+        result,
+        &error
+    );
+
+    if (reply == NULL)
+    {
+        MenuView *view;
+
+        view = g_object_get_data (
+            G_OBJECT (button),
+            "trayapps-menu-view"
+        );
+
+        if (view != NULL)
+        {
+            g_debug (
+                "Could not update menu layout for %s: %s",
+                view->service,
+                error->message
+            );
+        }
+
+        g_clear_error (&error);
+        g_object_unref (button);
+        return;
+    }
+
+    apply_menu_layout (button, reply);
+
+    g_variant_unref (reply);
+    g_object_unref (button);
+}
+
+
+/* Request the complete current menu layout asynchronously. */
+static void
+request_menu_layout (GtkWidget *button)
+{
+    MenuView *view;
+
+    view = g_object_get_data (
+        G_OBJECT (button),
+        "trayapps-menu-view"
+    );
+
+    if (view == NULL)
+        return;
+
+    g_dbus_connection_call (
+        view->connection,
+        view->service,
+        view->menu_path,
+        "com.canonical.dbusmenu",
+        "GetLayout",
+        g_variant_new (
+            "(ii@as)",
+            0,
+            -1,
+            g_variant_new_strv (NULL, 0)
+        ),
+        G_VARIANT_TYPE ("(u(ia{sv}av))"),
+        G_DBUS_CALL_FLAGS_NONE,
+        3000,
+        NULL,
+        on_menu_layout_ready,
+        g_object_ref (button)
+    );
+}
+
+
+/* Handle a menu layout change announced by the application. */
+static void
+on_menu_layout_updated (GDBusConnection *connection,
+                        const gchar *sender_name,
+                        const gchar *object_path,
+                        const gchar *interface_name,
+                        const gchar *signal_name,
+                        GVariant *parameters,
+                        gpointer user_data)
+{
+    GtkWidget *button = GTK_WIDGET (user_data);
+    guint revision;
+    gint parent_id;
+
+    g_variant_get (parameters, "(ui)", &revision, &parent_id);
+
+    g_debug (
+        "Menu layout updated for %s: revision %u, parent %d",
+        sender_name,
+        revision,
+        parent_id
+    );
+
+    request_menu_layout (button);
+}
+
+
+/* Called when AboutToShow completes. */
+static void
+on_about_to_show_ready (GObject *source_object,
+                        GAsyncResult *result,
+                        gpointer user_data)
+{
+    GtkWidget *button = GTK_WIDGET (user_data);
+    GError *error = NULL;
+    GVariant *reply;
+
+    reply = g_dbus_connection_call_finish (
+        G_DBUS_CONNECTION (source_object),
+        result,
+        &error
+    );
+
+    if (reply == NULL)
+    {
+        g_debug (
+            "AboutToShow failed: %s",
+            error->message
+        );
+
+        g_clear_error (&error);
+        g_object_unref (button);
+        return;
+    }
+
+    {
+        gboolean need_update;
+
+        g_variant_get (reply, "(b)", &need_update);
+
+        if (need_update)
+        {
+            g_debug ("Menu requested an update before display");
+            request_menu_layout (button);
+        }
+    }
+
+    g_variant_unref (reply);
+    g_object_unref (button);
+}
+
+
+/* Ask the application whether its menu needs updating before display. */
+static void
+on_menu_button_active_changed (GtkMenuButton *menu_button,
+                               GParamSpec *pspec,
+                               gpointer user_data)
+{
+    GtkWidget *button = GTK_WIDGET (menu_button);
+    MenuView *view;
+
+    if (!gtk_menu_button_get_active (menu_button))
+        return;
+
+    view = g_object_get_data (
+        G_OBJECT (button),
+        "trayapps-menu-view"
+    );
+
+    if (view == NULL)
+        return;
+
+    g_dbus_connection_call (
+        view->connection,
+        view->service,
+        view->menu_path,
+        "com.canonical.dbusmenu",
+        "AboutToShow",
+        g_variant_new ("(i)", 0),
+        G_VARIANT_TYPE ("(b)"),
+        G_DBUS_CALL_FLAGS_NONE,
+        3000,
+        NULL,
+        on_about_to_show_ready,
+        g_object_ref (button)
+    );
+}
+
+
 static GtkWidget *
 create_dbus_menu_button (TrayappsWindow *self,
                          StatusNotifierItem *item)
 {
     GError *error = NULL;
     GVariant *reply;
-    GVariant *layout;
-    GVariant *root_children;
-    GMenu *menu;
-    GSimpleActionGroup *action_group;
     GtkWidget *button;
-    gchar *action_prefix;
+    MenuView *view;
 
     if (item->menu_path == NULL || self->bus_connection == NULL)
         return NULL;
 
-    /* Give the application an opportunity to update its menu. */
+    button = gtk_menu_button_new ();
+
+    gtk_menu_button_set_icon_name (
+        GTK_MENU_BUTTON (button),
+        "open-menu-symbolic"
+    );
+
+    gtk_widget_set_tooltip_text (button, "Application menu");
+
+    view = g_new0 (MenuView, 1);
+    view->connection = g_object_ref (self->bus_connection);
+    view->service = g_strdup (item->service);
+    view->menu_path = g_strdup (item->menu_path);
+
+    g_object_set_data_full (
+        G_OBJECT (button),
+        "trayapps-menu-view",
+        view,
+        menu_view_free
+    );
+
+    /* Subscribe to menu layout changes before fetching the initial layout. */
+    view->signal_subscription_id =
+        g_dbus_connection_signal_subscribe (
+            view->connection,
+            view->service,
+            "com.canonical.dbusmenu",
+            "LayoutUpdated",
+            view->menu_path,
+            NULL,
+            G_DBUS_SIGNAL_FLAGS_NONE,
+            on_menu_layout_updated,
+            button,
+            NULL
+        );
+
+    /* Ask the application to prepare its menu. */
     reply = g_dbus_connection_call_sync (
-        self->bus_connection,
-        item->service,
-        item->menu_path,
+        view->connection,
+        view->service,
+        view->menu_path,
         "com.canonical.dbusmenu",
         "AboutToShow",
         g_variant_new ("(i)", 0),
@@ -434,11 +766,11 @@ create_dbus_menu_button (TrayappsWindow *self,
             g_debug ("Menu update requested by %s", item->service);
     }
 
-    /* Request the complete menu layout. */
+    /* Request the initial complete menu layout. */
     reply = g_dbus_connection_call_sync (
-        self->bus_connection,
-        item->service,
-        item->menu_path,
+        view->connection,
+        view->service,
+        view->menu_path,
         "com.canonical.dbusmenu",
         "GetLayout",
         g_variant_new (
@@ -463,73 +795,22 @@ create_dbus_menu_button (TrayappsWindow *self,
         );
 
         g_clear_error (&error);
+
+        g_object_unref (button);
         return NULL;
     }
 
-    /* The second element of the reply is the root layout node. */
-    layout = g_variant_get_child_value (reply, 1);
+    apply_menu_layout (button, reply);
 
-    menu = g_menu_new ();
-    action_group = g_simple_action_group_new ();
-
-    action_prefix = g_strdup_printf (
-        "item_%u_",
-        g_str_hash (item->service)
-    );
-
-    /* Skip the root node: display its children directly. */
-    root_children = g_variant_get_child_value (layout, 2);
-
-    for (gsize i = 0; i < g_variant_n_children (root_children); i++)
-    {
-        GVariant *child_wrapper;
-        GVariant *child_layout;
-
-        child_wrapper = g_variant_get_child_value (root_children, i);
-        child_layout = g_variant_get_variant (child_wrapper);
-
-        build_dbus_menu_items (
-            menu,
-            child_layout,
-            action_group,
-            self->bus_connection,
-            item->service,
-            item->menu_path,
-            action_prefix
-        );
-
-        g_variant_unref (child_layout);
-        g_variant_unref (child_wrapper);
-    }
-
-    g_variant_unref (root_children);
-
-    button = gtk_menu_button_new ();
-
-    gtk_menu_button_set_icon_name (
-        GTK_MENU_BUTTON (button),
-        "open-menu-symbolic"
-    );
-
-    gtk_menu_button_set_menu_model (
-        GTK_MENU_BUTTON (button),
-        G_MENU_MODEL (menu)
-    );
-
-    gtk_widget_insert_action_group (
-        button,
-        "tray",
-        G_ACTION_GROUP (action_group)
-    );
-
-    gtk_widget_set_tooltip_text (button, "Application menu");
-
-    g_free (action_prefix);
-
-    g_object_unref (action_group);
-    g_object_unref (menu);
-    g_variant_unref (layout);
     g_variant_unref (reply);
+
+    /* Request updates whenever the menu is opened. */
+    g_signal_connect (
+        button,
+        "notify::active",
+        G_CALLBACK (on_menu_button_active_changed),
+        NULL
+    );
 
     return button;
 }
@@ -771,6 +1052,37 @@ on_item_registered (
 }
 
 
+/* Hide the window or quit, depending on the user's preference. */
+static gboolean
+on_window_close_request (GtkWindow *window,
+                         gpointer   user_data)
+{
+    GtkApplication *app;
+    g_autoptr(GSettings) settings = NULL;
+    gboolean keep_background;
+
+    app = gtk_window_get_application (window);
+
+    settings = g_settings_new ("io.github.pantelismn.TrayApps");
+
+    keep_background = g_settings_get_boolean (
+        settings,
+        "keep-background"
+    );
+
+    if (keep_background)
+    {
+        gtk_widget_set_visible (GTK_WIDGET (window), FALSE);
+    }
+    else
+    {
+        g_application_quit (G_APPLICATION (app));
+    }
+
+    return TRUE;
+}
+
+
 static void
 trayapps_window_dispose (GObject *object)
 {
@@ -831,6 +1143,14 @@ trayapps_window_init (TrayappsWindow *self)
     GError *error = NULL;
 
     gtk_widget_init_template (GTK_WIDGET (self));
+
+    /* Handle the window's close button. */
+    g_signal_connect (
+        self,
+        "close-request",
+        G_CALLBACK (on_window_close_request),
+        NULL
+    );
 
     /* Receive notifications when item properties are updated. */
     status_notifier_watcher_set_items_changed_callback (

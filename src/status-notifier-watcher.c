@@ -1,4 +1,3 @@
-
 #include "status-notifier-watcher.h"
 #include <gtk/gtk.h>
 
@@ -32,6 +31,12 @@ static const gchar introspection_xml[] =
     "  </interface>"
     "</node>";
 
+typedef struct
+{
+    gchar *service;
+    gchar *object_path;
+} PropertiesRequest;
+
 static GDBusConnection *bus_connection = NULL;
 static GDBusNodeInfo *introspection_data = NULL;
 static guint registration_id = 0;
@@ -43,6 +48,40 @@ static StatusNotifierWatcherItemsChangedFunc items_changed_callback = NULL;
 static gpointer items_changed_user_data = NULL;
 
 static guint name_owner_changed_subscription_id = 0;
+
+
+static void
+properties_request_free (PropertiesRequest *request)
+{
+    if (request == NULL)
+        return;
+
+    g_free (request->service);
+    g_free (request->object_path);
+    g_free (request);
+}
+
+
+static StatusNotifierItem *
+find_registered_item (const gchar *service,
+                      const gchar *object_path)
+{
+    if (registered_items == NULL)
+        return NULL;
+
+    for (guint i = 0; i < registered_items->len; i++)
+    {
+        StatusNotifierItem *item;
+
+        item = g_ptr_array_index (registered_items, i);
+
+        if (g_strcmp0 (item->service, service) == 0 &&
+            g_strcmp0 (item->object_path, object_path) == 0)
+            return item;
+    }
+
+    return NULL;
+}
 
 
 static void
@@ -172,13 +211,12 @@ status_notifier_item_properties_received (
     gpointer user_data
 )
 {
+    PropertiesRequest *request = user_data;
     StatusNotifierItem *item;
     GVariant *reply;
     GVariant *properties;
     GVariant *value;
     GError *error = NULL;
-
-    item = user_data;
 
     reply = g_dbus_connection_call_finish (
         G_DBUS_CONNECTION (source_object),
@@ -186,15 +224,31 @@ status_notifier_item_properties_received (
         &error
     );
 
+    item = find_registered_item (
+        request->service,
+        request->object_path
+    );
+
     if (reply == NULL)
     {
-        g_warning (
-            "Could not retrieve properties for %s: %s",
-            item->display_name,
-            error != NULL ? error->message : "Unknown error"
-        );
+        if (item != NULL)
+        {
+            g_warning (
+                "Could not retrieve properties for %s: %s",
+                item->display_name,
+                error != NULL ? error->message : "Unknown error"
+            );
+        }
 
         g_clear_error (&error);
+        properties_request_free (request);
+        return;
+    }
+
+    if (item == NULL)
+    {
+        g_variant_unref (reply);
+        properties_request_free (request);
         return;
     }
 
@@ -339,12 +393,15 @@ status_notifier_item_properties_received (
     }
 
     /* Retrieve Menu. */
-    g_variant_lookup (
-        properties,
-        "Menu",
-        "o",
-        &item->menu_path
-    );
+    {
+        gchar *menu_path = NULL;
+
+        if (g_variant_lookup (properties, "Menu", "o", &menu_path))
+        {
+            g_free (item->menu_path);
+            item->menu_path = menu_path;
+        }
+    }
 
     /* Retrieve ItemIsMenu. */
     g_variant_lookup (
@@ -374,6 +431,8 @@ status_notifier_item_properties_received (
 
     if (items_changed_callback != NULL)
         items_changed_callback (items_changed_user_data);
+
+    properties_request_free (request);
 }
 
 
@@ -394,6 +453,7 @@ handle_method_call (
     if (g_strcmp0 (method_name, "RegisterStatusNotifierItem") == 0)
     {
         StatusNotifierItem *item;
+        PropertiesRequest *request;
         gchar *item_name;
 
         g_variant_get (parameters, "(&s)", &service);
@@ -407,6 +467,10 @@ handle_method_call (
         );
 
         g_ptr_array_add (registered_items, item);
+
+        request = g_new0 (PropertiesRequest, 1);
+        request->service = g_strdup (item->service);
+        request->object_path = g_strdup (item->object_path);
 
         g_dbus_connection_call (
             bus_connection,
@@ -423,7 +487,7 @@ handle_method_call (
             -1,
             NULL,
             status_notifier_item_properties_received,
-            item
+            request
         );
 
         item_name = g_strconcat (
@@ -448,7 +512,6 @@ handle_method_call (
             invocation,
             NULL
         );
-
     }
     else if (g_strcmp0 (method_name, "RegisterStatusNotifierHost") == 0)
     {
@@ -704,7 +767,9 @@ status_notifier_watcher_stop (void)
 
     if (name_owned && bus_connection != NULL)
     {
-        g_dbus_connection_call_sync (
+        GVariant *reply;
+
+        reply = g_dbus_connection_call_sync (
             bus_connection,
             "org.freedesktop.DBus",
             "/org/freedesktop/DBus",
@@ -720,6 +785,8 @@ status_notifier_watcher_stop (void)
             NULL,
             NULL
         );
+
+        g_clear_pointer (&reply, g_variant_unref);
 
         name_owned = FALSE;
     }
@@ -782,4 +849,3 @@ status_notifier_watcher_get_items (void)
 
     return items;
 }
-

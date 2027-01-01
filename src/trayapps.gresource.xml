@@ -2,6 +2,7 @@
 <gresources>
   <gresource prefix="/io/github/pantelismn/TrayApps">
     <file preprocess="xml-stripblanks">trayapps-window.ui</file>
+    <file preprocess="xml-stripblanks">trayapps-preferences-window.ui</file>
     <file preprocess="xml-stripblanks">shortcuts-dialog.ui</file>
   </gresource>
 </gresources>

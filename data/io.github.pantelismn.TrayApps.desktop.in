@@ -1,5 +1,5 @@
 [Desktop Entry]
-Name=TrayApps
+Name=Tray Apps
 Exec=trayapps
 Icon=io.github.pantelismn.TrayApps
 Terminal=false
