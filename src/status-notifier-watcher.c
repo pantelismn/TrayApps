@@ -217,6 +217,7 @@ status_notifier_item_properties_received (
     GVariant *properties;
     GVariant *value;
     GError *error = NULL;
+    gboolean display_name_set = FALSE;
 
     reply = g_dbus_connection_call_finish (
         G_DBUS_CONNECTION (source_object),
@@ -274,7 +275,10 @@ status_notifier_item_properties_received (
         g_variant_unref (value);
     }
 
-    /* Retrieve Title. */
+    /*
+     * Retrieve Title.
+     * Title has the highest priority for the display name.
+     */
     value = g_variant_lookup_value (
         properties,
         "Title",
@@ -289,16 +293,59 @@ status_notifier_item_properties_received (
         {
             g_free (item->display_name);
             item->display_name = g_strdup (title);
-        }
-        else if (item->id != NULL)
-        {
-            g_free (item->display_name);
-            item->display_name = g_strdup (item->id);
+            display_name_set = TRUE;
         }
 
         g_variant_unref (value);
     }
-    else if (item->id != NULL)
+
+    /*
+     * Retrieve ToolTip title if Title is missing or empty.
+     *
+     * ToolTip has the type (sa(iiay)ss):
+     *   0: Icon name
+     *   1: Icon pixmap
+     *   2: Tooltip title
+     *   3: Tooltip description
+     */
+    if (!display_name_set)
+    {
+        value = g_variant_lookup_value (
+            properties,
+            "ToolTip",
+            G_VARIANT_TYPE ("(sa(iiay)ss)")
+        );
+
+        if (value != NULL)
+        {
+            GVariant *tooltip_title_value;
+
+            tooltip_title_value = g_variant_get_child_value (
+                value,
+                2
+            );
+
+            const gchar *tooltip_title = g_variant_get_string (
+                tooltip_title_value,
+                NULL
+            );
+
+            if (tooltip_title[0] != '\0')
+            {
+                g_free (item->display_name);
+                item->display_name = g_strdup (tooltip_title);
+                display_name_set = TRUE;
+            }
+
+            g_variant_unref (tooltip_title_value);
+            g_variant_unref (value);
+        }
+    }
+
+    /*
+     * Fall back to Id if neither Title nor ToolTip title is available.
+     */
+    if (!display_name_set && item->id != NULL)
     {
         g_free (item->display_name);
         item->display_name = g_strdup (item->id);

@@ -3,3 +3,4 @@
 /.flatpak-builder/
 *.json~
 TrayApps.flatpak
+/bundle-flatpak.sh
