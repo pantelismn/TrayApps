@@ -1,0 +1,3 @@
+[D-BUS Service]
+Name=io.github.pantelismn.TrayApps
+Exec=@bindir@/trayapps --gapplication-service

@@ -1,0 +1,10 @@
+[Desktop Entry]
+Name=TrayApps
+Exec=trayapps
+Icon=io.github.pantelismn.TrayApps
+Terminal=false
+Type=Application
+Categories=Utility;
+Keywords=GTK;
+StartupNotify=true
+DBusActivatable=true
